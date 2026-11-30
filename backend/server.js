@@ -126,6 +126,7 @@ const billSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: "Owner", required: true, index: true },
     invoiceNumber: { type: String, default: "" },
+    noInvoice: { type: Boolean, default: false }, // bill saved without an invoice number
     date: { type: Date, required: true, default: Date.now },
     customerName: { type: String, default: "" },
     customerPhone: { type: String, default: "" },
@@ -560,7 +561,7 @@ app.post(
   wrap(async (req, res) => {
     const body = req.body;
     const { subtotal, gstAmount, total } = computeBillTotals(body);
-    const invoiceNumber = await nextInvoiceNumber(req.ownerId, body.date, body.type);
+    const invoiceNumber = body.noInvoice ? "" : await nextInvoiceNumber(req.ownerId, body.date, body.type);
     const reserved = await reserveSpareStock(req.ownerId, body.items);
     let bill;
     try {
@@ -585,6 +586,11 @@ app.put(
     const old = await Bill.findOne({ _id: req.params.id, owner: req.ownerId });
     if (!old) return res.status(404).json({ message: "Bill not found." });
 
+    // "without invoice number" clears it; switching it off later generates one
+    let invoiceNumber = old.invoiceNumber || "";
+    if (body.noInvoice) invoiceNumber = "";
+    else if (!invoiceNumber) invoiceNumber = await nextInvoiceNumber(req.ownerId, body.date, body.type);
+
     // give the old quantities back, then take the new ones; undo if anything fails
     const oldLines = sparePartLines(old.items);
     await restoreSpareStock(req.ownerId, oldLines);
@@ -594,7 +600,7 @@ app.put(
       reserved = await reserveSpareStock(req.ownerId, body.items);
       bill = await Bill.findOneAndUpdate(
         { _id: req.params.id, owner: req.ownerId },
-        { $set: { ...body, subtotal, gstAmount, total } },
+        { $set: { ...body, subtotal, gstAmount, total, invoiceNumber } },
         { new: true }
       );
     } catch (err) {
