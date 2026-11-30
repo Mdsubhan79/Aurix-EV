@@ -37,6 +37,15 @@ const logoStorage = new CloudinaryStorage({
     transformation: [{ width: 400, height: 400, crop: "limit", quality: "auto" }],
   },
 });
+const batteryStorage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: "voltline/batteries",
+    allowed_formats: ["jpg", "jpeg", "png", "webp"],
+    transformation: [{ width: 900, height: 900, crop: "limit", quality: "auto" }],
+  },
+});
+const uploadBatteryImage = multer({ storage: batteryStorage });
 const uploadScooterImage = multer({ storage: scooterStorage });
 const uploadLogo = multer({ storage: logoStorage });
 
@@ -99,6 +108,8 @@ const billItemSchema = new mongoose.Schema(
   {
     scooter: { type: mongoose.Schema.Types.ObjectId, ref: "Scooter" },
     sparePart: { type: mongoose.Schema.Types.ObjectId, ref: "SparePart" }, // repair bills: stock is deducted
+    battery: { type: mongoose.Schema.Types.ObjectId, ref: "Battery" }, // picked from the battery catalogue
+    batteryNo: { type: String, default: "" },
     name: String,
     description: { type: String, default: "" },
     chassisNo: { type: String, default: "" },
@@ -193,6 +204,22 @@ const sparePartSchema = new mongoose.Schema(
   { timestamps: true }
 );
 const SparePart = mongoose.model("SparePart", sparePartSchema);
+
+const batterySchema = new mongoose.Schema(
+  {
+    owner: { type: mongoose.Schema.Types.ObjectId, ref: "Owner", required: true, index: true },
+    name: { type: String, required: true },
+    batteryNo: { type: String, default: "" },
+    spec: { type: String, default: "" }, // e.g. "60V 30Ah Lithium"
+    warranty: { type: String, default: "" },
+    features: { type: String, default: "" },
+    batteryPrice: { type: Number, default: 0 },
+    imageUrl: { type: String, default: "" },
+    imagePublicId: { type: String, default: "" },
+  },
+  { timestamps: true }
+);
+const Battery = mongoose.model("Battery", batterySchema);
 
 /* =========================================================================
    3. HELPERS
@@ -751,6 +778,78 @@ app.delete(
     if (!part) return res.status(404).json({ message: "Spare part not found." });
     emitUpdate("sparepart:deleted", { id: part._id });
     res.json({ message: "Spare part deleted.", id: part._id });
+  })
+);
+
+/* =========================================================================
+   10C. BATTERY CATALOGUE ROUTES
+========================================================================= */
+app.get(
+  "/api/batteries",
+  requireAuth,
+  wrap(async (req, res) => {
+    const filter = { owner: req.ownerId };
+    if (req.query.q) {
+      const rx = new RegExp(String(req.query.q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      filter.$or = [{ name: rx }, { batteryNo: rx }, { spec: rx }];
+    }
+    res.json(await Battery.find(filter).sort({ createdAt: -1 }).lean());
+  })
+);
+
+app.post(
+  "/api/batteries",
+  requireAuth,
+  wrap(async (req, res) => {
+    const battery = await Battery.create({ ...req.body, owner: req.ownerId });
+    emitUpdate("battery:created", battery);
+    res.status(201).json(battery);
+  })
+);
+
+app.put(
+  "/api/batteries/:id",
+  requireAuth,
+  wrap(async (req, res) => {
+    const battery = await Battery.findOneAndUpdate(
+      { _id: req.params.id, owner: req.ownerId },
+      { $set: req.body },
+      { new: true }
+    );
+    if (!battery) return res.status(404).json({ message: "Battery not found." });
+    emitUpdate("battery:updated", battery);
+    res.json(battery);
+  })
+);
+
+app.delete(
+  "/api/batteries/:id",
+  requireAuth,
+  wrap(async (req, res) => {
+    const battery = await Battery.findOneAndDelete({ _id: req.params.id, owner: req.ownerId });
+    if (!battery) return res.status(404).json({ message: "Battery not found." });
+    if (battery.imagePublicId) await cloudinary.uploader.destroy(battery.imagePublicId).catch(() => {});
+    emitUpdate("battery:deleted", { id: battery._id });
+    res.json({ message: "Battery deleted.", id: battery._id });
+  })
+);
+
+app.post(
+  "/api/batteries/:id/image",
+  requireAuth,
+  uploadBatteryImage.single("image"),
+  wrap(async (req, res) => {
+    if (!req.file) return res.status(400).json({ message: "No file uploaded." });
+    const existing = await Battery.findOne({ _id: req.params.id, owner: req.ownerId });
+    if (!existing) return res.status(404).json({ message: "Battery not found." });
+    if (existing.imagePublicId) await cloudinary.uploader.destroy(existing.imagePublicId).catch(() => {});
+    const battery = await Battery.findOneAndUpdate(
+      { _id: req.params.id, owner: req.ownerId },
+      { $set: { imageUrl: req.file.path, imagePublicId: req.file.filename } },
+      { new: true }
+    );
+    emitUpdate("battery:updated", battery);
+    res.json(battery);
   })
 );
 
