@@ -646,10 +646,10 @@ function Dashboard({ setTab }) {
 function QuickAction({ icon: Icon, label, onClick }) {
   return (
     <button onClick={onClick} style={{ ...S.card, cursor: "pointer", display: "flex", alignItems: "center", gap: 10, padding: 16 }}>
-      <div style={{ width: 34, height: 34, borderRadius: 9, background: "#000000", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: 34, height: 34, borderRadius: 9, background: "#00349b", display: "flex", alignItems: "center", justifyContent: "center" }}>
         <Icon size={16} color="#C4F135" />
       </div>
-      <span style={{ fontSize: 13.5,color: "#ffffff", fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 13.5, fontWeight: 600 }}>{label}</span>
     </button>
   );
 }
@@ -672,13 +672,201 @@ export function Empty({ text }) {
 }
 
 /* =========================================================================
+   9A. CATALOGUE — Scooters | Batteries
+========================================================================= */
+function Catalogue() {
+  const [section, setSection] = useState("scooters");
+  const tabs = [
+    { id: "scooters", label: "Scooters", icon: Bike },
+    { id: "batteries", label: "Batteries", icon: Zap },
+  ];
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const on = section === t.id;
+          return (
+            <button key={t.id} onClick={() => setSection(t.id)} style={{
+              display: "flex", alignItems: "center", gap: 7, padding: "8px 16px", borderRadius: 20, cursor: "pointer",
+              fontSize: 13, fontWeight: 600, border: "1px solid " + (on ? "#C4F135" : "#2A2F3A"),
+              background: on ? "rgba(196,241,53,0.1)" : "transparent", color: on ? "#C4F135" : "#8B93A1",
+            }}>
+              <Icon size={14} /> {t.label}
+            </button>
+          );
+        })}
+      </div>
+      {section === "scooters" ? <ScooterCatalogue /> : <BatteryCatalogue />}
+    </div>
+  );
+}
+
+function emptyBattery() {
+  return { name: "", batteryNo: "", spec: "", warranty: "", features: "", batteryPrice: "" };
+}
+
+function BatteryCatalogue() {
+  const [batteries, setBatteries] = useState([]);
+  const [editing, setEditing] = useState(null); // { id, data, imageFile, imagePreview }
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.get("/batteries", { params: query ? { q: query } : {} })
+      .then((res) => setBatteries(Array.isArray(res.data) ? res.data : []))
+      .catch((err) => { console.error("Failed to load batteries:", err); setBatteries([]); })
+      .finally(() => setLoading(false));
+  }, [query]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => load();
+    const events = ["battery:created", "battery:updated", "battery:deleted"];
+    events.forEach((ev) => socket.on(ev, refresh));
+    return () => events.forEach((ev) => socket.off(ev, refresh));
+  }, [load]);
+
+  const openNew = () => setEditing({ id: null, data: emptyBattery(), imageFile: null, imagePreview: "" });
+  const openEdit = (b) => setEditing({
+    id: b._id,
+    data: { ...emptyBattery(), name: b.name || "", batteryNo: b.batteryNo || "", spec: b.spec || "", warranty: b.warranty || "", features: b.features || "", batteryPrice: b.batteryPrice ? String(b.batteryPrice) : "" },
+    imageFile: null,
+    imagePreview: b.imageUrl || "",
+  });
+  const set = (k, v) => setEditing((e) => ({ ...e, data: { ...e.data, [k]: v } }));
+  const handleImg = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setEditing((prev) => ({ ...prev, imageFile: file, imagePreview: URL.createObjectURL(file) }));
+  };
+
+  const save = async () => {
+    if (!editing?.data.name.trim()) return;
+    const d = editing.data;
+    const payload = {
+      name: d.name.trim(),
+      batteryNo: d.batteryNo.trim(),
+      spec: d.spec.trim(),
+      warranty: d.warranty.trim(),
+      features: d.features,
+      batteryPrice: Number(d.batteryPrice) || 0,
+    };
+    try {
+      const saved = editing.id
+        ? (await api.put(`/batteries/${editing.id}`, payload)).data
+        : (await api.post("/batteries", payload)).data;
+      if (editing.imageFile) {
+        const fd = new FormData();
+        fd.append("image", editing.imageFile);
+        await api.post(`/batteries/${saved._id}/image`, fd, { headers: { "Content-Type": "multipart/form-data" } });
+      }
+      setEditing(null);
+      load();
+    } catch (err) {
+      alert(err?.response?.data?.message || "Failed to save battery.");
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this battery?")) return;
+    try {
+      await api.delete(`/batteries/${id}`);
+      load();
+    } catch (err) {
+      alert(err?.response?.data?.message || "Failed to delete battery.");
+    }
+  };
+
+  const mono = { color: "#5A616F", fontSize: 11, fontFamily: "'JetBrains Mono',monospace" };
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
+        <div style={{ ...S.searchBox, flex: 1, minWidth: 180 }}>
+          <Search size={15} color="#5A616F" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, battery no., spec" style={S.searchInput} />
+        </div>
+        <button onClick={openNew} style={S.primaryBtn}><Plus size={16} /> Add battery</button>
+      </div>
+
+      {loading ? <Empty text="Loading batteries…" /> : batteries.length === 0 ? <Empty text="No batteries in catalogue yet." /> : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(260px,1fr))", gap: 14 }}>
+          {batteries.map((b) => (
+            <div key={b._id} style={S.card}>
+              <div style={{ display: "flex", gap: 12 }}>
+                <div style={{ width: 64, height: 64, borderRadius: 10, background: "#1E2430", flexShrink: 0, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  {b.imageUrl ? <img src={b.imageUrl} alt={b.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Zap size={22} color="#5A616F" />}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{b.name}</div>
+                  <div style={{ color: "#8B93A1", fontSize: 12, marginTop: 1 }}>{b.spec || "No specification"}</div>
+                  <div style={mono}>Battery no. {b.batteryNo || "—"}</div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, fontSize: 12.5, gap: 10, flexWrap: "wrap" }}>
+                <div style={{ color: "#8B93A1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  Warranty: <b style={{ color: "#F2F3F0" }}>{b.warranty || "—"}</b>
+                </div>
+                {Number(b.batteryPrice) > 0 && (
+                  <div style={{ color: "#8B93A1", flexShrink: 0 }}>
+                    Price: <b style={{ color: "#C4F135" }}>{inr(b.batteryPrice)}</b>
+                  </div>
+                )}
+              </div>
+              {b.features ? <div style={{ color: "#8B93A1", fontSize: 12, marginTop: 8 }}>{b.features}</div> : null}
+
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button onClick={() => openEdit(b)} style={S.ghostBtnSm}><Edit2 size={13} /> Edit</button>
+                <button onClick={() => remove(b._id)} style={{ ...S.ghostBtnSm, color: "#FF6B6B" }}><Trash2 size={13} /> Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editing && (
+        <Modal title={editing.id ? "Edit battery" : "Add battery"} onClose={() => setEditing(null)}>
+          <div style={{ display: "flex", gap: 14, marginBottom: 16, alignItems: "center" }}>
+            <div style={{ width: 60, height: 60, borderRadius: 10, background: "#1E2430", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              {editing.imagePreview ? <img src={editing.imagePreview} alt="Battery" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Zap size={22} color="#5A616F" />}
+            </div>
+            <label style={{ ...S.ghostBtn, cursor: "pointer", fontSize: 13 }}>
+              <Upload size={14} /> Upload image
+              <input type="file" accept="image/*" onChange={handleImg} style={{ display: "none" }} />
+            </label>
+          </div>
+
+          <div style={S.formGrid}>
+            <Field label="Battery name / brand *" value={editing.data.name} onChange={(v) => set("name", v)} placeholder="e.g. Exide Lithium Pack" />
+            <Field label="Specification" value={editing.data.spec} onChange={(v) => set("spec", v)} placeholder="e.g. 60V 30Ah Lithium" />
+            <div style={{ display: "flex", gap: 10 }}>
+              <Field label="Battery no." value={editing.data.batteryNo} onChange={(v) => set("batteryNo", v)} placeholder="BT-000789" />
+              <Field label="Warranty" value={editing.data.warranty} onChange={(v) => set("warranty", v)} placeholder="e.g. 18 Months" />
+            </div>
+            <Field label="Battery price (reference)" value={editing.data.batteryPrice} onChange={(v) => set("batteryPrice", v.replace(/[^0-9.]/g, ""))} placeholder="0" />
+            <Field label="Features / notes" value={editing.data.features} onChange={(v) => set("features", v)} placeholder="Fast charge, BMS protection…" textarea />
+          </div>
+
+          <button onClick={save} disabled={!editing.data.name.trim()} style={{ ...S.primaryBtn, width: "100%", marginTop: 16, opacity: editing.data.name.trim() ? 1 : 0.4 }}>
+            <Check size={16} /> Save battery
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* =========================================================================
    9. CATALOGUE
 ========================================================================= */
 function emptyScooter() {
   return { name: "", chassisNo: "", motorNo: "", features: "", warranty: "", scooterPrice: "" };
 }
 
-function Catalogue() {
+function ScooterCatalogue() {
   const [scooters, setScooters] = useState([]);
   const [editing, setEditing] = useState(null);
   const [query, setQuery] = useState("");

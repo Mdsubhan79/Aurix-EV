@@ -17,7 +17,7 @@ const VEHICLE_SPEC_FIELDS = [
 
 function emptyItem() {
   return {
-    scooter: null, sparePart: null, name: "", description: "", chassisNo: "", motorNo: "", warranty: "",
+    scooter: null, sparePart: null, battery: null, batteryNo: "", name: "", description: "", chassisNo: "", motorNo: "", warranty: "",
     model: "", color: "", scooterPrice: 0, batteryType: "", batteryPrice: 0, motorPower: "",
     wheelSize: "",
     actualPrice: 0, sellingPrice: 0, qty: 1,
@@ -240,6 +240,7 @@ function InvoiceCard({ bill, business, innerRef, forPrint }) {
                     {it.chassisNo ? <>Chassis: {it.chassisNo}<br /></> : null}
                     {it.motorNo ? <>Motor: {it.motorNo}<br /></> : null}
                     {it.batteryType ? <>Battery: {it.batteryType}<br /></> : null}
+                    {it.batteryNo ? <>Battery No: {it.batteryNo}<br /></> : null}
                     <span style={{ color: "#0F4B3A" }}>GST included</span>
                   </td>
                   <td style={{ border: "1px solid #ddd", padding: 10, textAlign: "right" }}>{it.qty}</td>
@@ -328,6 +329,20 @@ export default function Billing({ business }) {
     return () => events.forEach((ev) => socket.off(ev, refresh));
   }, [loadSpareParts]);
 
+  // battery catalogue (pick a battery for each scooter on a sale bill)
+  const [batteries, setBatteries] = useState([]);
+  const loadBatteries = useCallback(
+    () => api.get("/batteries").then((res) => setBatteries(Array.isArray(res.data) ? res.data : [])).catch(() => {}),
+    []
+  );
+  useEffect(() => { loadBatteries(); }, [loadBatteries]);
+  useEffect(() => {
+    const refresh = () => loadBatteries();
+    const events = ["battery:created", "battery:updated", "battery:deleted"];
+    events.forEach((ev) => socket.on(ev, refresh));
+    return () => events.forEach((ev) => socket.off(ev, refresh));
+  }, [loadBatteries]);
+
   // bills reload when the year changes; scooters only load once
   useEffect(() => {
     setLoading(true);
@@ -406,6 +421,25 @@ export default function Billing({ business }) {
       }],
     }));
   };
+  /* ---------------- battery from catalogue (sale bills) ---------------- */
+  const pickBattery = (idx, id) => {
+    const b = batteries.find((x) => x._id === id);
+    setDraft((d) => ({
+      ...d,
+      items: d.items.map((it, i) => {
+        if (i !== idx) return it;
+        if (!b) return { ...it, battery: null, batteryNo: "", batteryType: "", batteryPrice: 0 };
+        return {
+          ...it,
+          battery: b._id,
+          batteryNo: b.batteryNo || "",
+          batteryType: [b.name, b.spec].filter(Boolean).join(" · "),
+          batteryPrice: Number(b.batteryPrice) || 0,
+        };
+      }),
+    }));
+  };
+
   /* ---------------- spare parts (repair bills) ---------------- */
   // how many units of this part can still go on the bill (stock + what this bill already holds - other lines)
   const availableFor = (it, idx) => {
@@ -493,6 +527,14 @@ export default function Billing({ business }) {
     loadScooters();
   };
 
+  // batteries picked from the catalogue leave it once the bill is created (same as scooters)
+  const removeSoldBatteriesFromCatalogue = async (items) => {
+    const ids = (items || []).filter((it) => it.battery).map((it) => it.battery);
+    if (ids.length === 0) return;
+    await Promise.all(ids.map((id) => api.delete(`/batteries/${id}`).catch(() => {})));
+    loadBatteries();
+  };
+
   const saveBill = async (e) => {
     e.preventDefault();
     if (!draft.customerName || !draft.customerPhone) {
@@ -523,6 +565,7 @@ export default function Billing({ business }) {
         res = await api.post("/bills", payload);
         showToast("Bill created");
         await removeSoldScootersFromCatalogue(draft.items);
+        await removeSoldBatteriesFromCatalogue(draft.items);
       }
       setViewing(res.data);
       setMode("view");
@@ -563,6 +606,7 @@ export default function Billing({ business }) {
       if (it.model) text += `Model: ${it.model}\n`;
       if (it.color) text += `Color: ${it.color}\n`;
       if (it.batteryType) text += `Battery: ${it.batteryType}\n`;
+      if (it.batteryNo) text += `Battery No: ${it.batteryNo}\n`;
       if (it.chassisNo) text += `Chassis No: ${it.chassisNo}\n`;
       if (it.motorNo) text += `Motor No: ${it.motorNo}\n`;
     });
@@ -809,6 +853,20 @@ export default function Billing({ business }) {
 
                   <div style={{ marginBottom: 10 }}>
                     <div style={{ fontSize: 10.5, color: "#5A616F", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 5 }}>Battery (this sale)</div>
+                    <select value={it.battery || ""} onChange={(e) => pickBattery(idx, e.target.value)} style={{ ...S.input, marginBottom: 8 }}>
+                      <option value="">{batteries.length === 0 ? "No batteries in catalogue — type below" : "Select battery from catalogue…"}</option>
+                      {it.battery && !batteries.some((b) => b._id === it.battery) && (
+                        <option value={it.battery}>{it.batteryType || "Selected battery"}</option>
+                      )}
+                      {batteries
+                        .filter((b) => !draft.items.some((x, i) => i !== idx && x.battery === b._id))
+                        .map((b) => (
+                          <option key={b._id} value={b._id}>
+                            {b.name}{b.spec ? ` · ${b.spec}` : ""}{b.batteryNo ? ` · #${b.batteryNo}` : ""}{Number(b.batteryPrice) > 0 ? ` — ${inr(b.batteryPrice)}` : ""}
+                          </option>
+                        ))}
+                    </select>
+                    <input value={it.batteryNo || ""} onChange={(e) => updateItem(idx, "batteryNo", e.target.value)} placeholder="Battery no. (optional)" style={{ ...S.input, marginBottom: 8 }} />
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <div>
                         <label style={{ fontSize: 11, color: "#8B93A1", display: "block", marginBottom: 4 }}>Battery info</label>
@@ -843,6 +901,12 @@ export default function Billing({ business }) {
                 </div>
                 <div style={{ fontSize: 10.5, color: "#5A616F", marginTop: 4 }}>The bill amount for this item is Selling price × Qty.</div>
               </div>
+
+              {it.battery && (
+                <div style={{ marginTop: 8, fontSize: 11, color: "#8FAE2A" }}>
+                  This battery will be removed from the battery catalogue once the bill is created.
+                </div>
+              )}
 
               {it.sparePart && (
                 <div style={{ marginTop: 8, fontSize: 11, color: "#8FAE2A" }}>

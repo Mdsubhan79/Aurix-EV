@@ -41,6 +41,7 @@ function emptyDraft(business) {
     batteryWarranty: "18 Months",
     warrantyNote: "",
     freeService: "",
+    noInvoice: false,
   };
 }
 
@@ -171,7 +172,7 @@ function InvoiceCard({ bill, business, innerRef, forPrint }) {
             </div>
           </div>
           <div style={{ textAlign: "right", fontSize: 13, color: "#333" }}>
-            <div>No: <b>{bill.invoiceNumber || "—"}</b></div>
+            {bill.invoiceNumber ? <div>No: <b>{bill.invoiceNumber}</b></div> : null}
             <div>Date: <b>{fmtDate(bill.date)}</b></div>
           </div>
         </div>
@@ -376,6 +377,7 @@ export default function Billing({ business }) {
       batteryWarranty: bill.batteryWarranty ?? "18 Months",
       warrantyNote: bill.warrantyNote || "",
       freeService: bill.freeService || "",
+      noInvoice: !!bill.noInvoice,
     });
     setEditingId(bill._id);
     // parts already on this bill were taken out of stock earlier, so they stay available while editing
@@ -481,6 +483,7 @@ export default function Billing({ business }) {
     batteryWarranty: draft.batteryWarranty.trim(),
     warrantyNote: draft.warrantyNote.trim(),
     freeService: draft.freeService.trim(),
+    noInvoice: !!draft.noInvoice,
   });
 
   const removeSoldScootersFromCatalogue = async (items) => {
@@ -549,7 +552,7 @@ export default function Billing({ business }) {
   const shareWhatsApp = (bill) => {
     let text = `*${business?.name || "Invoice"}*\n${business?.address || ""}\nPh: ${business?.phone || ""}\n`;
     if (business?.gstin) text += `GSTIN: ${business.gstin}\n`;
-    text += `\n🧾 *INVOICE* ${bill.invoiceNumber || ""}\nDate: ${fmtDate(bill.date)}\n\n`;
+    text += `\n🧾 *${bill.invoiceNumber ? "INVOICE" : "BILL"}* ${bill.invoiceNumber || ""}\nDate: ${fmtDate(bill.date)}\n\n`;
     text += `*Customer*\nName: ${bill.customerName || "Walk-in"}\nPhone: ${bill.customerPhone || "N/A"}\n`;
     if (bill.customerAadhar) text += `Aadhar: ${bill.customerAadhar}\n`;
     if (bill.customerAddress) text += `Address: ${bill.customerAddress}\n`;
@@ -648,7 +651,7 @@ export default function Billing({ business }) {
               <tbody>
                 {filtered.map((b) => (
                   <tr key={b._id} style={{ borderTop: "1px solid #232833" }}>
-                    <td style={{ ...S.td, fontFamily: "'JetBrains Mono',monospace" }}>{b.invoiceNumber || "—"}</td>
+                    <td style={{ ...S.td, fontFamily: "'JetBrains Mono',monospace" }}>{b.invoiceNumber || <span style={{ color: "#5A616F", fontFamily: "'Inter',sans-serif" }}>No number</span>}</td>
                     <td style={S.td}>{b.customerName || "Walk-in"}</td>
                     <td style={S.td}>{b.type}</td>
                     <td style={S.td}>{fmtDate(b.date)}</td>
@@ -712,6 +715,25 @@ export default function Billing({ business }) {
               </div>
             </div>
           </div>
+          <label style={{
+            display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 12px", marginBottom: 16, cursor: "pointer", borderRadius: 10,
+            border: "1px solid " + (draft.noInvoice ? "#C4F135" : "#2A2F3A"),
+            background: draft.noInvoice ? "rgba(196,241,53,0.06)" : "#171B23",
+          }}>
+            <input
+              type="checkbox"
+              checked={!!draft.noInvoice}
+              onChange={(e) => setDraft((d) => ({ ...d, noInvoice: e.target.checked }))}
+              style={{ marginTop: 2, accentColor: "#C4F135", width: 16, height: 16, flexShrink: 0 }}
+            />
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>Add bill without invoice number</div>
+              <div style={{ fontSize: 11.5, color: "#8B93A1", marginTop: 2 }}>
+                No INV / SRV / RPR number is generated and the numbering sequence is not used.
+              </div>
+            </div>
+          </label>
+
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div style={S.cardTitle}>📦 {draft.type === "sale" ? "Products" : draft.type === "repair" ? "Repair items" : "Service items"}</div>
